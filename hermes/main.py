@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from hermes.core.config import settings
 from hermes.core.logging import setup_logging, get_logger
@@ -22,7 +23,8 @@ from hermes.plugins.rate_limit import RateLimitPlugin
 from hermes.observability.health import router as health_router
 from hermes.observability.metrics import router as metrics_router
 from hermes.gateway.router import router as gateway_router
-from hermes.web.routes import router as web_router
+# Jinja2 Web 路由（已禁用，保留文件以备回退）
+# from hermes.web.routes import router as web_router
 
 logger = get_logger("hermes.main")
 
@@ -168,14 +170,38 @@ def create_app() -> FastAPI:
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-    # 注册路由（顺序重要：Web 路由必须在 gateway_router 之前）
+    # 注册路由（顺序重要：具体路由必须在 gateway_router catch-all 之前）
     app.include_router(health_router)
 
     if settings.metrics_enabled:
         app.include_router(metrics_router)
 
-    # Web 管理界面路由
-    app.include_router(web_router)
+    # 根路径重定向到 Vue 前端
+    @app.get("/", include_in_schema=False)
+    async def root():
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(url="/app/")
+
+    # Vue 前端路由（必须在 gateway_router 之前注册，否则会被 catch-all 捕获）
+    vue_app_dir = BASE_DIR / "static" / "app"
+    if vue_app_dir.exists() and (vue_app_dir / "index.html").exists():
+        # 挂载 Vue 静态资源
+        app.mount("/app/assets", StaticFiles(directory=str(vue_app_dir / "assets")), name="vue-assets")
+
+        @app.get("/app", include_in_schema=False)
+        async def vue_app_redirect():
+            """重定向到带末尾斜杠的路径，确保相对路径正确解析"""
+            return RedirectResponse(url="/app/", status_code=302)
+
+        @app.get("/app/", include_in_schema=False)
+        @app.get("/app/{path:path}", include_in_schema=False)
+        async def vue_app(path: str = ""):
+            """Vue SPA 入口，所有路由返回 index.html"""
+            return FileResponse(str(vue_app_dir / "index.html"))
+
+    # Web 管理界面 API 路由（给 Vue 前端使用的 JSON API）
+    from hermes.web.routes import api_router as web_api_router
+    app.include_router(web_api_router)
 
     # 网关路由（catch-all，必须最后注册）
     app.include_router(gateway_router)

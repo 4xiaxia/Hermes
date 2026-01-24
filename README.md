@@ -35,6 +35,7 @@ Hermes 是一个轻量级 API 网关，作为微服务生态的流量入口。�
 ### 技术栈
 
 - **后端**: Python 3.9+ / FastAPI / httpx
+- **前端**: Vue 3 + Vite（支持中英文切换）/ Jinja2（传统模板）
 - **配置**: Pydantic Settings / YAML
 - **日志**: 结构化 JSON 日志
 
@@ -53,7 +54,7 @@ pip install -r requirements.txt
 
 ```bash
 # 生产模式（连接 ServiceAtlas）
-python run.py --registry-url http://localhost:9000
+python run.py --registry-url http://localhost:8888
 
 # 仅使用本地路由
 python run.py --no-registry
@@ -66,15 +67,49 @@ python run.py --debug --reload
 
 | 地址 | 说明 |
 |------|------|
-| http://127.0.0.1:8080 | Web 管理界面（仪表盘） |
-| http://127.0.0.1:8080/routes | 路由规则列表 |
-| http://127.0.0.1:8080/routes/edit | 本地路由配置编辑器 |
-| http://127.0.0.1:8080/metrics-view | 指标监控页面 |
-| http://127.0.0.1:8080/health | 健康检查 |
-| http://127.0.0.1:8080/metrics | Prometheus 指标 |
-| http://127.0.0.1:8080/docs | API 文档（调试模式） |
+| http://127.0.0.1:8880 | Web 管理界面（Jinja2 传统版） |
+| http://127.0.0.1:8880/app | Web 管理界面（Vue 新版，需先构建） |
+| http://127.0.0.1:8880/routes | 路由规则列表 |
+| http://127.0.0.1:8880/routes/edit | 本地路由配置编辑器 |
+| http://127.0.0.1:8880/metrics-view | 指标监控页面 |
+| http://127.0.0.1:8880/health | 健康检查 |
+| http://127.0.0.1:8880/metrics | Prometheus 指标 |
+| http://127.0.0.1:8880/docs | API 文档（调试模式） |
 
 **默认登录凭据**: `admin` / `hermes123`
+
+---
+
+## 前端开发
+
+Hermes 提供两套前端界面：
+- **Vue 3 版本**（推荐）：位于 `frontend/` 目录，支持中英文切换，**所有新功能将只在此版本开发**
+- **Jinja2 版本**（⚠️ Deprecated）：位于 `templates/` 目录，仅作为向后兼容保留，未来版本将移除
+
+### Vue 前端开发
+
+```bash
+# 进入前端目录
+cd frontend
+
+# 安装依赖
+npm install
+
+# 开发模式（热重载，访问 http://localhost:3001）
+npm run dev
+
+# 构建生产版本（输出到 ../static/app/）
+npm run build
+```
+
+构建完成后，访问 `http://127.0.0.1:8880/app` 即可使用 Vue 新版界面。
+
+### 国际化
+
+Vue 前端支持中英文切换：
+- 翻译文件位于 `frontend/src/locales/`
+- 导航栏右上角提供语言切换按钮
+- 语言偏好自动保存到浏览器 localStorage
 
 ---
 
@@ -130,10 +165,10 @@ python run.py [选项]
 | 参数 | 简写 | 说明 | 默认值 |
 |------|------|------|--------|
 | `--host` | `-H` | 监听地址 | 0.0.0.0 |
-| `--port` | `-p` | 监听端口 | 8080 |
+| `--port` | `-p` | 监听端口 | 8880 |
 | `--debug` | | 启用调试模式 | false |
 | `--reload` | | 启用热重载 | false |
-| `--registry-url` | | ServiceAtlas 地址 | http://localhost:9000 |
+| `--registry-url` | | ServiceAtlas 地址 | http://localhost:8888 |
 | `--no-registry` | | 禁用服务注册 | false |
 | `--log-level` | | 日志级别 | INFO |
 
@@ -146,12 +181,12 @@ python run.py [选项]
 ```bash
 # === 服务配置 ===
 HERMES_HOST=0.0.0.0
-HERMES_PORT=8080
+HERMES_PORT=8880
 HERMES_DEBUG=false
 
 # === ServiceAtlas 配置 ===
 HERMES_REGISTRY_ENABLED=true
-HERMES_REGISTRY_URL=http://localhost:9000
+HERMES_REGISTRY_URL=http://localhost:8888
 HERMES_SERVICE_ID=hermes
 HERMES_SERVICE_NAME=Hermes API Gateway
 
@@ -246,7 +281,7 @@ python run.py
 
 # 2. 启动 Hermes
 cd ../Hermes
-python run.py --registry-url http://localhost:9000
+python run.py --registry-url http://localhost:8888
 ```
 
 ### 路由规则来源
@@ -331,7 +366,16 @@ Hermes/
 │   ├── web/                    # Web 界面
 │   │   └── routes.py           # Web 路由
 │   └── main.py                 # 应用入口
-├── templates/                  # HTML 模板
+├── frontend/                   # Vue 3 前端（新增）
+│   ├── src/
+│   │   ├── views/              # 页面组件
+│   │   ├── components/         # 公共组件
+│   │   ├── locales/            # 国际化翻译
+│   │   ├── router/             # 路由配置
+│   │   └── api/                # API 封装
+│   ├── package.json
+│   └── vite.config.js
+├── templates/                  # HTML 模板（传统版）
 │   ├── base.html
 │   ├── dashboard.html
 │   ├── routes.html
@@ -339,7 +383,8 @@ Hermes/
 │   └── metrics.html
 ├── static/                     # 静态资源
 │   ├── css/style.css
-│   └── js/main.js
+│   ├── js/main.js
+│   └── app/                    # Vue 构建输出目录
 ├── routes.yaml                 # 本地路由配置
 ├── run.py                      # 启动脚本
 └── requirements.txt

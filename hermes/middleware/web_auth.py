@@ -28,30 +28,19 @@ class WebAuthMiddleware(BaseHTTPMiddleware):
     Web 界面认证中间件
 
     通过 Aegis 进行统一认证，未登录时重定向到 Aegis 登录页面
+
+    安全策略：默认保护所有路径，只排除登录必需的路径
     """
 
-    # 需要认证的路径前缀
-    PROTECTED_PATHS = [
-        "/",
-        "/services",
-        "/routes",
-        "/routes/edit",
-        "/metrics-view",
-        "/api/stats",
-        "/api/routes",
-    ]
-
-    # 不需要认证的路径（例外）
+    # 不需要认证的路径（仅限登录必需的最小集合）
     EXCLUDED_PATHS = [
-        "/health",
-        "/ready",
-        "/metrics",
-        "/docs",
-        "/redoc",
-        "/openapi.json",
-        "/static",
-        # Aegis 认证相关路径（通过 Hermes 代理访问）
-        "/aegis",
+        # Aegis Vue 前端入口和静态资源（显示登录页面）
+        "/aegis/app",
+        "/aegis/static",
+        # Aegis 登录 API（必须公开，否则无法登录）
+        "/aegis/api/v1/auth/login",
+        # Aegis 登录页面路由（重定向目标，必须公开否则会循环重定向）
+        "/aegis/admin/login",
     ]
 
     async def dispatch(self, request: Request, call_next):
@@ -61,25 +50,12 @@ class WebAuthMiddleware(BaseHTTPMiddleware):
 
         path = request.url.path
 
-        # 检查是否是例外路径
+        # 检查是否是公开路径（不需要认证）
         for excluded in self.EXCLUDED_PATHS:
             if path == excluded or path.startswith(excluded + "/"):
                 return await call_next(request)
 
-        # 检查是否是受保护路径（精确匹配或前缀匹配）
-        is_protected = False
-        for protected in self.PROTECTED_PATHS:
-            if path == protected or (protected != "/" and path.startswith(protected)):
-                is_protected = True
-                break
-
-        # 对于根路径，只有精确匹配才保护
-        if path == "/":
-            is_protected = True
-
-        if not is_protected:
-            return await call_next(request)
-
+        # 所有其他路径都需要认证
         # 检查 JWT token
         token = self._get_token(request)
         if token and self._validate_token(token):

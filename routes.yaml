@@ -5,6 +5,16 @@
 
 # 路由规则列表
 routes:
+  # 注意：正常情况下 /aegis/** 路由应由 ServiceAtlas 自动下发（Aegis 注册为 service_id=aegis）
+  # 只有在 ServiceAtlas 不可用且需要应急回退时，才建议在本地 routes.yaml 临时开启类似规则。
+  #
+  # - path_pattern: "/aegis/**"
+  #   target_url: "http://127.0.0.1:8000"
+  #   strip_prefix: true
+  #   strip_path: "/aegis"
+  #   priority: 100
+  #   methods: "*"
+
   # 示例：直接代理到 Aegis 认证服务
   # - path_pattern: "/auth/**"
   #   target_url: "http://localhost:8000"

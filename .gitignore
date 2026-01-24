@@ -51,6 +51,18 @@ htmlcov/
 .env.*
 !.env.example
 
+# 数据库
+*.db
+*.sqlite
+*.sqlite3
+
+# 前端
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+static/app/
+
 # 日志
 *.log
 logs/
@@ -64,3 +76,5 @@ CLAUDE.md
 AGENTS.md
 ChangeLog/
 .claude/
+.codex/
+*codex*

@@ -1,17 +1,19 @@
 """
 Web 管理界面路由
 
-提供 Hermes 网关的 Web 管理界面
+提供 Hermes 网关的 Web 管理界面和 JSON API
+
+⚠️ Jinja2 页面已迁移到 Vue SPA，这些路由改为 302 跳转
+JSON API 仍然保留，供 Vue 前端使用
 """
 
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Request, HTTPException
-from fastapi.responses import JSONResponse
-from fastapi.templating import Jinja2Templates
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from hermes.core.config import settings
@@ -22,35 +24,14 @@ logger = get_logger("hermes.web.routes")
 # 项目根目录
 BASE_DIR = Path(__file__).parent.parent.parent
 
-# 模板引擎
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
-
-# Web 路由器
+# Jinja2 页面路由器（302 跳转到 Vue）
 router = APIRouter(tags=["Web 管理界面"])
+
+# JSON API 路由器（供 Vue 前端使用）
+api_router = APIRouter(prefix="/api", tags=["Web API"])
 
 # 启动时间（用于计算运行时间）
 START_TIME = time.time()
-
-
-def get_template_context(request: Request, title: str, **kwargs) -> Dict[str, Any]:
-    """
-    生成模板上下文
-
-    Args:
-        request: FastAPI 请求对象
-        title: 页面标题
-        **kwargs: 额外的上下文数据
-
-    Returns:
-        模板上下文字典
-    """
-    return {
-        "request": request,
-        "title": title,
-        "version": settings.app_version,
-        "debug": settings.debug,
-        **kwargs,
-    }
 
 
 def get_uptime() -> str:
@@ -73,160 +54,50 @@ def get_uptime() -> str:
         return f"{days} 天 {hours} 小时"
 
 
-@router.get("/", include_in_schema=False)
-async def dashboard(request: Request):
-    """
-    仪表盘首页
+# ============================================================
+# Jinja2 页面路由 - 302 跳转到 Vue SPA
+# ============================================================
 
-    显示网关概览信息：
-    - 运行状态
-    - 路由统计
-    - 请求指标
-    - 插件状态
-    """
-    # 获取路由缓存和插件链
-    route_cache = request.app.state.route_cache
-    plugin_chain = request.app.state.plugin_chain
-
-    # 从 metrics_collector 获取指标
-    from hermes.observability.metrics import metrics_collector
-    metrics_data = metrics_collector.get_stats()
-
-    # 构建统计数据
-    routes = route_cache.get_routes()
-    stats = {
-        "uptime": get_uptime(),
-        "route_count": len(routes),
-        "route_enabled": sum(1 for r in routes if r.enabled),
-        "plugin_count": len(plugin_chain.plugins),
-        "plugins": [
-            {
-                "name": p.name,
-                "priority": p.priority,
-                "enabled": p.enabled,
-            }
-            for p in plugin_chain.plugins
-        ],
-        "registry_enabled": settings.registry_enabled,
-        "registry_url": settings.registry_url if settings.registry_enabled else None,
-        "registry_available": route_cache.registry_available,
-        "last_route_update": datetime.fromtimestamp(route_cache.last_update).strftime("%Y-%m-%d %H:%M:%S") if route_cache.last_update > 0 else "从未更新",
-    }
-
-    # 合并指标数据
-    stats.update(metrics_data)
-
-    return templates.TemplateResponse(
-        "dashboard.html",
-        get_template_context(request, "Hermes - 仪表盘", stats=stats)
-    )
+@router.get("/dashboard", include_in_schema=False)
+async def dashboard():
+    """仪表盘页面 - 302 跳转到 Vue"""
+    return RedirectResponse(url="/app/#/", status_code=302)
 
 
 @router.get("/services", include_in_schema=False)
-async def services_page(request: Request):
-    """
-    服务目录页面
-
-    显示已注册的服务列表，点击可跳转到对应服务
-    """
-    route_cache = request.app.state.route_cache
-    services = route_cache.get_services()
-
-    # 构建服务列表数据
-    services_data = [
-        {
-            "id": s.id,
-            "name": s.name,
-            "status": s.status,
-            "description": s.description,
-            "icon": s.icon,
-            # 使用 Hermes 代理路径
-            "base_url": f"/{s.id}/",
-            "service_type": s.service_type,
-        }
-        for s in services
-    ]
-
-    return templates.TemplateResponse(
-        "services.html",
-        get_template_context(request, "Hermes - 服务目录", services=services_data)
-    )
+async def services_page():
+    """服务目录页面 - 302 跳转到 Vue"""
+    return RedirectResponse(url="/app/#/services", status_code=302)
 
 
 @router.get("/routes", include_in_schema=False)
-async def routes_page(request: Request):
-    """
-    路由规则页面
-
-    显示当前加载的所有路由规则
-    """
-    route_cache = request.app.state.route_cache
-    routes = route_cache.get_routes()
-
-    # 构建路由列表数据
-    route_list = []
-    for route in routes:
-        route_list.append({
-            "id": route.id,
-            "path_pattern": route.path_pattern,
-            "methods": getattr(route, "methods", "*"),
-            "target_service_id": route.target_service_id,
-            "target_service_name": route.target_service.name,
-            "target_service_url": route.target_service.base_url,
-            "target_service_status": route.target_service.status,
-            "target_service_healthy": route.target_service.healthy,
-            "strip_prefix": route.strip_prefix,
-            "strip_path": route.strip_path,
-            "priority": route.priority,
-            "enabled": route.enabled,
-            "is_local": getattr(route, "is_local", False),
-            "require_auth": route.auth_config.require_auth if route.auth_config else False,
-        })
-
-    context_data = {
-        "routes": route_list,
-        "route_count": len(route_list),
-        "last_update": datetime.fromtimestamp(route_cache.last_update).strftime("%Y-%m-%d %H:%M:%S") if route_cache.last_update > 0 else "从未更新",
-        "is_stale": route_cache.is_stale,
-        "refresh_interval": settings.route_refresh_interval,
-    }
-
-    return templates.TemplateResponse(
-        "routes.html",
-        get_template_context(request, "Hermes - 路由规则", **context_data)
-    )
+async def routes_page():
+    """路由规则页面 - 302 跳转到 Vue"""
+    return RedirectResponse(url="/app/#/routes", status_code=302)
 
 
 @router.get("/metrics-view", include_in_schema=False)
-async def metrics_page(request: Request):
-    """
-    指标监控页面
-
-    显示请求统计和性能指标
-    """
-    from hermes.observability.metrics import metrics_collector
-
-    # 获取详细指标
-    stats = metrics_collector.get_stats()
-    route_stats = metrics_collector.get_route_stats()
-
-    context_data = {
-        "stats": stats,
-        "route_stats": route_stats,
-    }
-
-    return templates.TemplateResponse(
-        "metrics.html",
-        get_template_context(request, "Hermes - 指标监控", **context_data)
-    )
+async def metrics_page():
+    """指标监控页面 - 302 跳转到 Vue"""
+    return RedirectResponse(url="/app/#/metrics", status_code=302)
 
 
-@router.get("/api/stats", include_in_schema=False)
+@router.get("/routes/edit", include_in_schema=False)
+async def routes_edit_page():
+    """本地路由配置编辑页面 - 302 跳转到 Vue"""
+    return RedirectResponse(url="/app/#/routes/edit", status_code=302)
+
+
+# ============================================================
+# JSON API - 供 Vue 前端使用
+# ============================================================
+
+@api_router.get("/stats")
 async def api_stats(request: Request):
     """
-    获取实时统计数据（JSON API）
+    获取实时统计数据
 
-    供前端 AJAX 调用
+    返回网关运行状态、路由数量、请求指标等
     """
     from hermes.observability.metrics import metrics_collector
 
@@ -236,13 +107,149 @@ async def api_stats(request: Request):
     stats = metrics_collector.get_stats()
     stats["uptime"] = get_uptime()
     stats["route_count"] = route_cache.route_count
+    stats["local_route_count"] = route_cache.local_route_count
+    stats["remote_route_count"] = route_cache.remote_route_count
     stats["plugin_count"] = len(plugin_chain.plugins)
+    stats["registry_enabled"] = settings.registry_enabled
+    stats["registry_available"] = route_cache.registry_available
+    stats["last_update"] = (
+        datetime.fromtimestamp(route_cache.last_update).isoformat()
+        if route_cache.last_update > 0 else None
+    )
 
     return stats
 
 
-# === 本地路由配置 API ===
+@api_router.get("/services")
+async def api_services(request: Request):
+    """
+    获取已注册的服务列表
 
+    返回从 ServiceAtlas 获取的所有服务信息
+    """
+    route_cache = request.app.state.route_cache
+    services = route_cache.get_services()
+
+    services_data = []
+    for s in services:
+        # 从 base_url 解析 host 和 port
+        from urllib.parse import urlparse
+        parsed = urlparse(s.base_url)
+        host = parsed.hostname or ""
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+
+        services_data.append({
+            "id": s.id,
+            "name": s.name,
+            "status": s.status,
+            "description": s.description,
+            "icon": s.icon,
+            "base_url": s.base_url,
+            "gateway_path": f"/{s.id}/",  # Hermes 代理路径
+            "service_type": s.service_type,
+            "host": host,
+            "port": port,
+            "is_gateway": False,  # 从 ServiceAtlas 获取的服务信息中没有这个字段
+        })
+
+    return {
+        "total": len(services_data),
+        "services": services_data,
+    }
+
+
+@api_router.get("/routes")
+async def api_routes(request: Request):
+    """
+    获取当前加载的所有路由规则
+
+    包含从 ServiceAtlas 获取的远程路由和本地配置的路由
+    """
+    route_cache = request.app.state.route_cache
+    routes = route_cache.get_routes()
+
+    route_list = []
+    for route in routes:
+        route_list.append({
+            "id": route.id,
+            "path_pattern": route.path_pattern,
+            "methods": getattr(route, "methods", "*"),
+            "target_service_id": route.target_service_id,
+            "target_service": {
+                "name": route.target_service.name,
+                "base_url": route.target_service.base_url,
+                "status": route.target_service.status,
+                "healthy": route.target_service.healthy,
+            } if route.target_service else None,
+            "strip_prefix": route.strip_prefix,
+            "strip_path": route.strip_path,
+            "priority": route.priority,
+            "enabled": route.enabled,
+            "is_local": getattr(route, "is_local", False),
+            "auth_config": {
+                "require_auth": route.auth_config.require_auth,
+                "public_paths": route.auth_config.public_paths,
+            } if route.auth_config else None,
+        })
+
+    return {
+        "total": len(route_list),
+        "routes": route_list,
+        "local_count": route_cache.local_route_count,
+        "remote_count": route_cache.remote_route_count,
+        "last_update": (
+            datetime.fromtimestamp(route_cache.last_update).isoformat()
+            if route_cache.last_update > 0 else None
+        ),
+        "is_stale": route_cache.is_stale,
+    }
+
+
+@api_router.get("/metrics/summary")
+async def api_metrics_summary(request: Request):
+    """
+    获取指标摘要
+
+    返回请求统计、路由统计等性能指标
+    """
+    from hermes.observability.metrics import metrics_collector
+
+    stats = metrics_collector.get_stats()
+    route_stats = metrics_collector.get_route_stats()
+
+    # 将 stats 字段展开到顶层，保持与前端期望的数据结构一致
+    return {
+        **stats,  # 展开 stats 字典到顶层
+        "route_stats": route_stats,
+    }
+
+
+@api_router.get("/plugins")
+async def api_plugins(request: Request):
+    """
+    获取插件列表
+
+    返回已加载的插件信息
+    """
+    plugin_chain = request.app.state.plugin_chain
+
+    plugins = []
+    for p in plugin_chain.plugins:
+        plugins.append({
+            "name": p.name,
+            "priority": p.priority,
+            "enabled": p.enabled,
+        })
+
+    return {
+        "total": len(plugins),
+        "plugins": plugins,
+    }
+
+
+# ============================================================
+# 本地路由配置 API
+# ============================================================
 
 class LocalRoutesContent(BaseModel):
     """本地路由配置内容"""
@@ -257,88 +264,23 @@ def get_local_routes_file() -> Path:
     return local_routes_file
 
 
-@router.get("/routes/edit", include_in_schema=False)
-async def routes_edit_page(request: Request):
-    """
-    本地路由配置编辑页面
-
-    提供 YAML 编辑器，允许编辑本地路由配置文件
-    """
-    route_cache = request.app.state.route_cache
-    local_routes_file = get_local_routes_file()
-
-    # 读取当前配置内容
-    yaml_content = ""
-    if local_routes_file.exists():
-        try:
-            yaml_content = local_routes_file.read_text(encoding="utf-8")
-        except Exception as e:
-            logger.error(f"读取本地路由配置失败: {e}")
-
-    # 如果文件不存在，提供默认模板
-    if not yaml_content:
-        yaml_content = """# Hermes 本地路由配置
-#
-# 本地路由优先级高于 ServiceAtlas 规则
-# 当 ServiceAtlas 不可用时，将使用此配置
-
-# 路由规则列表
-routes:
-  # 示例：直接代理到指定服务
-  # - path_pattern: "/auth/**"
-  #   target_url: "http://localhost:8000"
-  #   strip_prefix: true
-  #   strip_path: "/auth"
-  #   priority: 100
-  #   methods: "*"
-  #   auth_config:
-  #     require_auth: false
-
-# 默认认证服务 ID（未指定时使用）
-default_auth_service_id: "aegis"
-
-# 全局认证配置（可被路由级别覆盖）
-default_auth_config:
-  require_auth: false
-  # API 文档不再公开，需要认证后才能访问
-  public_paths:
-    - "/health"
-    - "/ready"
-"""
-
-    context_data = {
-        "yaml_content": yaml_content,
-        "local_routes_file": str(local_routes_file),
-        "local_priority_boost": settings.local_routes_priority_boost,
-        "remote_routes": route_cache.remote_route_count,
-        "local_routes": route_cache.local_route_count,
-        "total_routes": route_cache.route_count,
-        "registry_available": route_cache.registry_available,
-    }
-
-    return templates.TemplateResponse(
-        "routes_edit.html",
-        get_template_context(request, "Hermes - 本地路由配置", **context_data)
-    )
-
-
-@router.get("/api/routes/local", include_in_schema=False)
+@api_router.get("/routes/local")
 async def get_local_routes_content():
     """获取本地路由配置文件内容"""
     local_routes_file = get_local_routes_file()
 
     if not local_routes_file.exists():
-        return JSONResponse({"content": "", "exists": False})
+        return {"content": "", "exists": False}
 
     try:
         content = local_routes_file.read_text(encoding="utf-8")
-        return JSONResponse({"content": content, "exists": True})
+        return {"content": content, "exists": True}
     except Exception as e:
         logger.error(f"读取本地路由配置失败: {e}")
         raise HTTPException(status_code=500, detail=f"读取配置失败: {e}")
 
 
-@router.put("/api/routes/local", include_in_schema=False)
+@api_router.put("/routes/local")
 async def save_local_routes_content(request: Request, data: LocalRoutesContent):
     """
     保存本地路由配置文件
@@ -374,15 +316,15 @@ async def save_local_routes_content(request: Request, data: LocalRoutesContent):
     route_cache = request.app.state.route_cache
     route_cache.reload_local_routes()
 
-    return JSONResponse({
+    return {
         "success": True,
         "message": "配置已保存并重新加载",
         "local_routes": route_cache.local_route_count,
         "total_routes": route_cache.route_count,
-    })
+    }
 
 
-@router.post("/api/routes/local/validate", include_in_schema=False)
+@api_router.post("/routes/local/validate")
 async def validate_local_routes_content(data: LocalRoutesContent):
     """验证本地路由配置语法"""
     try:
@@ -401,11 +343,11 @@ async def validate_local_routes_content(data: LocalRoutesContent):
 
     # 检查配置结构
     if config is None:
-        return JSONResponse({
+        return {
             "valid": True,
             "route_count": 0,
             "message": "配置为空",
-        })
+        }
 
     if not isinstance(config, dict):
         return JSONResponse({
@@ -437,8 +379,8 @@ async def validate_local_routes_content(data: LocalRoutesContent):
             "error": "; ".join(errors),
         }, status_code=400)
 
-    return JSONResponse({
+    return {
         "valid": True,
         "route_count": len(routes),
         "message": f"验证通过，共 {len(routes)} 条规则",
-    })
+    }

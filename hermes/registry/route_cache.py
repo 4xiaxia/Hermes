@@ -162,7 +162,9 @@ class RouteCache:
                 return
 
             routes = []
-            for i, route_data in enumerate(config.get("routes", [])):
+            # 处理 routes 字段为 None 的情况（YAML 中 routes: 后面没有内容）
+            routes_config = config.get("routes") or []
+            for i, route_data in enumerate(routes_config):
                 # 本地路由使用负数 ID
                 route_id = -(i + 1)
                 # 本地路由优先级提升
